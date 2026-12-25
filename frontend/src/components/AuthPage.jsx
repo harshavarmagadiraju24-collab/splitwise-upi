@@ -1,9 +1,9 @@
 import { useState } from 'react';
-import { Wallet, LogIn, UserPlus } from 'lucide-react';
+import { Wallet, LogIn, UserPlus, Link2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { extractErrorMessage } from '../api/client';
 
-export default function AuthPage() {
+export default function AuthPage({ pendingInviteCode }) {
   const { login, register } = useAuth();
   const [mode, setMode] = useState('login');
   const [name, setName] = useState('');
@@ -42,6 +42,29 @@ export default function AuthPage() {
         <p className="auth-subtitle">
           Split group expenses, scan receipts via OCR, and settle instantly with UPI QR codes.
         </p>
+
+        {pendingInviteCode && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '10px 12px',
+              marginBottom: 14,
+              borderRadius: 8,
+              background: '#ecfdf5',
+              color: '#065f46',
+              border: '1px solid #a7f3d0',
+              fontSize: '0.86rem',
+            }}
+          >
+            <Link2 size={16} style={{ flexShrink: 0 }} />
+            <span>
+              You&apos;ve been invited to a group! Sign in or create an account to join
+              automatically.
+            </span>
+          </div>
+        )}
 
         <div className="tab-switch">
           <button

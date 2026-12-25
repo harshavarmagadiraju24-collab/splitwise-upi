@@ -7,6 +7,7 @@ import java.util.List;
 public record GroupResponse(
     Long id,
     String name,
+    String inviteCode,
     UserResponse createdBy,
     List<UserResponse> members,
     LocalDateTime createdAt
@@ -15,6 +16,7 @@ public record GroupResponse(
         return new GroupResponse(
             group.getId(),
             group.getName(),
+            group.getInviteCode(),
             UserResponse.from(group.getCreatedBy()),
             group.getMembers().stream().map(UserResponse::from).toList(),
             group.getCreatedAt()

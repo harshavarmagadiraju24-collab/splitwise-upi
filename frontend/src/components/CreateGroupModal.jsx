@@ -1,18 +1,11 @@
 import { useState } from 'react';
-import { X } from 'lucide-react';
+import { X, Link2 } from 'lucide-react';
 import { groupApi, extractErrorMessage } from '../api/client';
 
-export default function CreateGroupModal({ currentUser, allUsers, onClose, onCreated }) {
+export default function CreateGroupModal({ currentUser, onClose, onCreated }) {
   const [name, setName] = useState('');
-  const [selectedIds, setSelectedIds] = useState([currentUser.id]);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
-
-  const toggleUser = (id) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
-  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -22,7 +15,7 @@ export default function CreateGroupModal({ currentUser, allUsers, onClose, onCre
       const created = await groupApi.create({
         name: name.trim(),
         createdByUserId: currentUser.id,
-        memberIds: selectedIds,
+        memberIds: [currentUser.id],
       });
       onCreated(created);
     } catch (err) {
@@ -52,26 +45,28 @@ export default function CreateGroupModal({ currentUser, allUsers, onClose, onCre
               placeholder="e.g. Weekend Trip, Hostel Mess"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              autoFocus
               required
             />
           </div>
 
-          <div className="form-group">
-            <label>Select Members</label>
-            <div className="checklist">
-              {allUsers.map((u) => (
-                <label key={u.id}>
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.includes(u.id)}
-                    onChange={() => toggleUser(u.id)}
-                  />
-                  <span>
-                    <strong>{u.name}</strong> ({u.email})
-                  </span>
-                </label>
-              ))}
-            </div>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '10px 12px',
+              borderRadius: 8,
+              background: 'var(--bg-soft, #f1f5f9)',
+              color: 'var(--muted)',
+              fontSize: '0.85rem',
+            }}
+          >
+            <Link2 size={16} style={{ flexShrink: 0 }} />
+            <span>
+              After creating the group, copy or share the private invite link on WhatsApp so
+              friends can join.
+            </span>
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>

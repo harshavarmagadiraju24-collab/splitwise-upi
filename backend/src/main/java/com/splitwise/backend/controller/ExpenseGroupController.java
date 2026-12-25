@@ -33,14 +33,28 @@ public class ExpenseGroupController {
         return expenseGroupService.addMember(groupId, request.userId());
     }
 
+    @PostMapping("/join/{inviteCode}")
+    public GroupResponse joinByInviteCode(
+            @PathVariable String inviteCode,
+            Authentication authentication) {
+        return expenseGroupService.joinByInviteCode(inviteCode, authentication.getName());
+    }
+
+    @PostMapping("/{groupId}/invite-code/regenerate")
+    public GroupResponse regenerateInviteCode(
+            @PathVariable Long groupId,
+            Authentication authentication) {
+        return expenseGroupService.regenerateInviteCode(groupId, authentication.getName());
+    }
+
     @GetMapping("/{groupId}")
     public GroupResponse getGroupById(@PathVariable Long groupId) {
         return expenseGroupService.getGroupById(groupId);
     }
 
     @GetMapping
-    public List<GroupResponse> getGroups(@RequestParam(required = false) Long userId) {
-        return expenseGroupService.getGroups(userId);
+    public List<GroupResponse> getGroups(Authentication authentication) {
+        return expenseGroupService.getGroupsForUser(authentication.getName());
     }
 
     @PatchMapping("/{groupId}")

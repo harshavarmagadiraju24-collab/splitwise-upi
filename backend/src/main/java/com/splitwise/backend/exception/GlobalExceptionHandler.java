@@ -98,17 +98,11 @@ public class GlobalExceptionHandler {
 
         ex.printStackTrace();
 
-        Throwable root = ex;
-        while (root.getCause() != null && root.getCause() != root) {
-            root = root.getCause();
-        }
-        String realError = root.getClass().getSimpleName() + ": " + root.getMessage();
-
         ApiErrorResponse body = new ApiErrorResponse(
                 LocalDateTime.now(),
                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
                 HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase(),
-                realError,
+                "An unexpected internal error occurred",
                 request.getRequestURI(),
                 null
         );

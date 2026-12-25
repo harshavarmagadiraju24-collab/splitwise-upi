@@ -53,6 +53,10 @@ export const groupApi = {
   create: (payload) => api.post('/groups', payload).then((r) => r.data),
   addMember: (groupId, userId) =>
     api.post(`/groups/${groupId}/members`, { userId }).then((r) => r.data),
+  joinByInviteCode: (inviteCode) =>
+    api.post(`/groups/join/${encodeURIComponent(inviteCode)}`).then((r) => r.data),
+  regenerateInviteCode: (groupId) =>
+    api.post(`/groups/${groupId}/invite-code/regenerate`).then((r) => r.data),
   rename: (groupId, name) =>
     api.patch(`/groups/${groupId}`, { name }).then((r) => r.data),
   removeMember: (groupId, userId) =>

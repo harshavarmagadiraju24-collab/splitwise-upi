@@ -12,6 +12,62 @@ import {
 } from 'lucide-react';
 import { receiptApi, extractErrorMessage } from '../api/client';
 
+async function compressImageForOcr(file) {
+  // Skip non-image files (like .txt) or already small images (< 450 KB)
+  if (!file.type.startsWith('image/') || file.size < 450 * 1024) {
+    return file;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+
+      const MAX_DIM = 1600;
+      let { width, height } = img;
+      if (width > MAX_DIM || height > MAX_DIM) {
+        if (width >= height) {
+          height = Math.round((height * MAX_DIM) / width);
+          width = MAX_DIM;
+        } else {
+          width = Math.round((width * MAX_DIM) / height);
+          height = MAX_DIM;
+        }
+      }
+
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(img, 0, 0, width, height);
+
+      canvas.toBlob(
+        (blob) => {
+          if (!blob || blob.size >= file.size) {
+            resolve(file);
+            return;
+          }
+          const cleanName = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+          resolve(new File([blob], cleanName, { type: 'image/jpeg' }));
+        },
+        'image/jpeg',
+        0.85
+      );
+    };
+
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+
+    img.src = objectUrl;
+  });
+}
+
 export default function ReceiptsTab({
   currentUser,
   receipts,
@@ -29,13 +85,14 @@ export default function ReceiptsTab({
   const [success, setSuccess] = useState('');
 
   const handleUpload = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const rawFile = e.target.files?.[0];
+    if (!rawFile) return;
     setError('');
     setSuccess('');
     setUploading(true);
     try {
-      const uploaded = await receiptApi.upload(file, currentUser.id);
+      const fileToUpload = await compressImageForOcr(rawFile);
+      const uploaded = await receiptApi.upload(fileToUpload, currentUser.id);
       const itemCount = uploaded.items?.length || 0;
       setSuccess(
         `Receipt #${uploaded.id} scanned (${uploaded.ocrStatus}): ${
@@ -147,7 +204,7 @@ export default function ReceiptsTab({
           <Upload size={16} /> {uploading ? 'Scanning Receipt...' : 'Upload Receipt'}
           <input
             type="file"
-            accept=".png,.jpg,.jpeg,.bmp,.gif,.txt"
+            accept="image/*,.txt"
             onChange={handleUpload}
             disabled={uploading}
             style={{ display: 'none' }}

@@ -15,6 +15,7 @@ import {
   Clock,
   RotateCcw,
   BellRing,
+  Share2,
 } from 'lucide-react';
 import { settlementApi, notificationApi, extractErrorMessage } from '../api/client';
 
@@ -26,6 +27,7 @@ const QUICK_DISPUTE_REASONS = [
 
 export default function BalancesTab({
   groupId,
+  groupName = 'Group',
   currentUser,
   isGroupCreator,
   balanceData,
@@ -41,6 +43,7 @@ export default function BalancesTab({
   const [disputeReason, setDisputeReason] = useState('');
 
   const [copied, setCopied] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
   const [busyId, setBusyId] = useState(null);
   const [remindedKeys, setRemindedKeys] = useState({});
   const [error, setError] = useState('');
@@ -213,6 +216,39 @@ export default function BalancesTab({
   const simplifiedDebts = balanceData?.simplifiedDebts || [];
   const isModalPayer = activeSettlement?.payer?.id === currentUser.id;
 
+  const buildWhatsAppSummary = () => {
+    const lines = [`*${groupName} — Balance Summary*`, ''];
+    if (simplifiedDebts.length === 0) {
+      lines.push('Everyone is completely settled up! 🎉');
+    } else {
+      lines.push('*Pending Settlements:*');
+      simplifiedDebts.forEach((d, idx) => {
+        const upiPart = d.payeeUpiId ? ` (UPI: ${d.payeeUpiId})` : '';
+        lines.push(
+          `${idx + 1}. *${d.payerName}* → *${d.payeeName}*: ₹${Number(d.amount).toFixed(2)}${upiPart}`
+        );
+      });
+    }
+    lines.push('', `Pay & settle on Splitwise + UPI: ${window.location.origin}`);
+    return lines.join('\n');
+  };
+
+  const handleCopySummary = async () => {
+    const text = buildWhatsAppSummary();
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2200);
+    } catch {
+      window.prompt('Copy WhatsApp summary:', text);
+    }
+  };
+
+  const handleShareWhatsAppSummary = () => {
+    const text = buildWhatsAppSummary();
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+  };
+
   return (
     <div className="stack">
       {error && <div className="alert-error">{error}</div>}
@@ -249,10 +285,43 @@ export default function BalancesTab({
 
       {/* Section 2: Min-Cash-Flow Simplified Transfers */}
       <div>
-        <h3 style={{ marginBottom: 4 }}>Suggested UPI Settlements (Min-Cash-Flow)</h3>
-        <p className="muted-sm" style={{ marginBottom: 10 }}>
-          Minimum transfers required to clear all group debts
-        </p>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: 10,
+            flexWrap: 'wrap',
+            marginBottom: 10,
+          }}
+        >
+          <div>
+            <h3 style={{ marginBottom: 4 }}>Suggested UPI Settlements (Min-Cash-Flow)</h3>
+            <p className="muted-sm" style={{ margin: 0 }}>
+              Minimum transfers required to clear all group debts
+            </p>
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleCopySummary}
+              title="Copy formatted summary for WhatsApp"
+            >
+              {copiedSummary ? <Check size={15} /> : <Copy size={15} />}
+              {copiedSummary ? 'Copied!' : 'Copy Summary'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={handleShareWhatsAppSummary}
+              title="Share balance summary directly on WhatsApp"
+            >
+              <Share2 size={15} /> WhatsApp Summary
+            </button>
+          </div>
+        </div>
 
         {simplifiedDebts.length === 0 ? (
           <div className="card" style={{ textAlign: 'center', color: 'var(--primary-dark)' }}>

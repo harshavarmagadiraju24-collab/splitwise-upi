@@ -55,6 +55,7 @@ public class ExpenseGroupService {
 
         ExpenseGroup group = ExpenseGroup.builder()
                 .name(request.name().trim())
+                .inviteCode(ExpenseGroup.generateInviteCode())
                 .createdBy(creator)
                 .members(members)
                 .build();
@@ -104,22 +105,82 @@ public class ExpenseGroupService {
         return GroupResponse.from(saved);
     }
 
-    @Transactional(readOnly = true)
-    public GroupResponse getGroupById(Long groupId) {
-        ExpenseGroup group = expenseGroupRepository.findById(groupId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+    @Transactional
+    public GroupResponse joinByInviteCode(String inviteCode, String currentUserEmail) {
+        if (inviteCode == null || inviteCode.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invite code is required");
+        }
+
+        ExpenseGroup group = expenseGroupRepository.findByInviteCode(inviteCode.trim())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Invalid or expired invite link"));
+
+        User user = userRepository.findByEmail(currentUserEmail)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        boolean alreadyMember = group.getMembers().stream().anyMatch(m -> m.getId().equals(user.getId()));
+        if (!alreadyMember) {
+            List<Long> existingMemberIds = group.getMembers().stream()
+                    .map(User::getId)
+                    .toList();
+
+            group.getMembers().add(user);
+            group = expenseGroupRepository.save(group);
+
+            if (!existingMemberIds.isEmpty()) {
+                eventPublisher.publishEvent(new NotificationEvent(
+                        existingMemberIds,
+                        NotificationType.GROUP_ADDED,
+                        user.getName() + " joined " + group.getName(),
+                        user.getName() + " joined \"" + group.getName() + "\" via invite link.",
+                        group.getId()
+                ));
+            }
+        }
+
         return GroupResponse.from(group);
     }
 
-    @Transactional(readOnly = true)
-    public List<GroupResponse> getGroups(Long userId) {
-        List<ExpenseGroup> groups = (userId != null)
-                ? expenseGroupRepository.findByMembers_Id(userId)
-                : expenseGroupRepository.findAll();
+    @Transactional
+    public GroupResponse regenerateInviteCode(Long groupId, String currentUserEmail) {
+        ExpenseGroup group = expenseGroupRepository.findById(groupId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+
+        if (!group.getCreatedBy().getEmail().equalsIgnoreCase(currentUserEmail)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Only the group creator can regenerate the invite link");
+        }
+
+        group.setInviteCode(ExpenseGroup.generateInviteCode());
+        return GroupResponse.from(expenseGroupRepository.save(group));
+    }
+
+    @Transactional
+    public GroupResponse getGroupById(Long groupId) {
+        ExpenseGroup group = expenseGroupRepository.findById(groupId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Group not found"));
+        ensureInviteCode(group);
+        return GroupResponse.from(group);
+    }
+
+    @Transactional
+    public List<GroupResponse> getGroupsForUser(String currentUserEmail) {
+        User user = userRepository.findByEmail(currentUserEmail)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+
+        List<ExpenseGroup> groups = expenseGroupRepository.findByMembers_Id(user.getId());
+        for (ExpenseGroup group : groups) {
+            ensureInviteCode(group);
+        }
 
         return groups.stream()
                 .map(GroupResponse::from)
                 .toList();
+    }
+
+    private void ensureInviteCode(ExpenseGroup group) {
+        if (group.getInviteCode() == null || group.getInviteCode().isBlank()) {
+            group.setInviteCode(ExpenseGroup.generateInviteCode());
+            expenseGroupRepository.save(group);
+        }
     }
 
     @Transactional
