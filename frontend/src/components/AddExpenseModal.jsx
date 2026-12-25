@@ -254,7 +254,7 @@ export default function AddExpenseModal({
         return {
           ...it,
           splitByQty: nextMode,
-          userQuantities: nextMode ? {} : {},
+          userQuantities: {},
         };
       })
     );
@@ -932,4 +932,108 @@ export default function AddExpenseModal({
                       <div key={s.userId} className="preview-share-pill">
                         <span>{s.name}</span>
                         <strong>₹{s.finalAmount.toFixed(2)}</strong>
-                        {Math.abs(s
+                        {Math.abs(s.adjustment) >= 0.01 && (
+                          <span className="muted-sm" style={{ fontSize: '0.72rem' }}>
+                            (₹{s.foodSubtotal.toFixed(2)}{' '}
+                            {s.adjustment > 0 ? '+' : '-'}₹{Math.abs(s.adjustment).toFixed(2)} tax/disc)
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : (
+            <div className="form-group">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                <label style={{ marginBottom: 0 }}>Split Among Members</label>
+                {splitType === 'EQUAL' && selectedIds.length > 0 && totalNum > 0 && (
+                  <span className="badge badge-green">
+                    ≈ ₹{(totalNum / selectedIds.length).toFixed(2)} / person
+                  </span>
+                )}
+                {splitType === 'EXACT' && (
+                  <span
+                    className={`badge ${
+                      Math.abs(exactSum - totalNum) < 0.01 ? 'badge-green' : 'badge-amber'
+                    }`}
+                  >
+                    Sum: ₹{exactSum.toFixed(2)} / ₹{totalNum.toFixed(2)}
+                  </span>
+                )}
+                {splitType === 'PERCENTAGE' && (
+                  <span
+                    className={`badge ${
+                      Math.abs(percentSum - 100) < 0.01 ? 'badge-green' : 'badge-amber'
+                    }`}
+                  >
+                    Total: {percentSum.toFixed(1)}% / 100%
+                  </span>
+                )}
+              </div>
+
+              <div className="checklist">
+                {group.members.map((member) => {
+                  const checked = selectedIds.includes(member.id);
+                  return (
+                    <div key={member.id} className="split-participant-row">
+                      <label style={{ flex: 1 }}>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleParticipant(member.id)}
+                        />
+                        <span>{member.name}</span>
+                      </label>
+
+                      {checked && splitType === 'EXACT' && (
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          placeholder="₹ Amount"
+                          value={exactValues[member.id] ?? ''}
+                          onChange={(e) =>
+                            setExactValues((prev) => ({ ...prev, [member.id]: e.target.value }))
+                          }
+                          style={{ width: 120, padding: '6px 8px' }}
+                          required
+                        />
+                      )}
+
+                      {checked && splitType === 'PERCENTAGE' && (
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="0"
+                          max="100"
+                          placeholder="%"
+                          value={percentValues[member.id] ?? ''}
+                          onChange={(e) =>
+                            setPercentValues((prev) => ({ ...prev, [member.id]: e.target.value }))
+                          }
+                          style={{ width: 100, padding: '6px 8px' }}
+                          required
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
+            <button type="button" className="btn btn-secondary" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="submit" className="btn btn-primary" disabled={saving || scanning}>
+              {saving ? 'Saving...' : isEditing ? 'Update Expense' : 'Save Expense'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
