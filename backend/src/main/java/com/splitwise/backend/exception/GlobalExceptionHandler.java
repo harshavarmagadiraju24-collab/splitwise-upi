@@ -91,16 +91,24 @@ public class GlobalExceptionHandler {
         return ResponseEntity.status(413).body(body);
     }
 
-    @ExceptionHandler(Exception.class)
+    @ExceptionHandler(Throwable.class)
     public ResponseEntity<ApiErrorResponse> handleGeneric(
-            Exception ex,
+            Throwable ex,
             HttpServletRequest request) {
+
+        ex.printStackTrace();
+
+        Throwable root = ex;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        String realError = root.getClass().getSimpleName() + ": " + root.getMessage();
 
         ApiErrorResponse body = new ApiErrorResponse(
                 LocalDateTime.now(),
                 HttpStatus.INTERNAL_SERVER_ERROR.value(),
                 HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase(),
-                "An unexpected internal error occurred",
+                realError,
                 request.getRequestURI(),
                 null
         );
