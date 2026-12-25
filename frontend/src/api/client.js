@@ -1,6 +1,8 @@
 import axios from 'axios';
 
-const API_BASE_URL = 'http://localhost:8080/api';
+const API_BASE_URL = (
+  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8080/api'
+).replace(/\/+$/, '');
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -105,7 +107,7 @@ export const notificationApi = {
   getAll: () => api.get('/notifications').then((r) => r.data),
   markAsRead: (notificationId) =>
     api.patch(`/notifications/${notificationId}/read`).then((r) => r.data),
-  markAllAsRead: () => api.patch('/notifications/read-all').then((r) => r.data),
+  markAllRead: () => api.patch('/notifications/read-all').then((r) => r.data),
   delete: (notificationId) => api.delete(`/notifications/${notificationId}`),
   sendReminder: (payload) => api.post('/notifications/remind', payload).then((r) => r.data),
 };
