@@ -193,6 +193,14 @@ public class OcrService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add)
                 .setScale(2, RoundingMode.HALF_UP);
 
+        // If items already equal the grand total (tax-inclusive bill), clear any false tax sum
+        if (total != null && itemsSubtotal.compareTo(BigDecimal.ZERO) > 0 && taxSum.compareTo(BigDecimal.ZERO) > 0) {
+            BigDecimal diffWithTotal = total.subtract(itemsSubtotal).add(discountSum);
+            if (diffWithTotal.abs().compareTo(new BigDecimal("0.05")) <= 0) {
+                taxSum = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+
         // If no explicit GST/tax lines were detected, infer tax when total > itemsSubtotal (up to 40%)
         if (taxSum.compareTo(BigDecimal.ZERO) == 0 && !items.isEmpty() && total != null) {
             BigDecimal diff = total.subtract(itemsSubtotal).add(discountSum);
@@ -291,7 +299,17 @@ public class OcrService {
     }
 
     private boolean isTaxOrChargeLine(String lower) {
-        if (lower.contains("gstin") || lower.contains("gst no") || lower.contains("gst#")) {
+        if (lower.contains("gstin")
+                || lower.contains("gst no")
+                || lower.contains("gst#")
+                || lower.contains("subtotal")
+                || lower.contains("sub total")
+                || lower.contains("sub-total")
+                || lower.contains("grand total")
+                || lower.contains("net total")
+                || lower.contains("incl.")
+                || lower.contains("inclusive")
+                || lower.contains("included")) {
             return false;
         }
         return lower.contains("cgst")
