@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { X, Upload, Sparkles, Plus, Trash2, Utensils } from 'lucide-react';
+import { X, Upload, Sparkles, Plus, Minus, Trash2, Utensils, Split } from 'lucide-react';
 import { expenseApi, receiptApi, extractErrorMessage } from '../api/client';
 
 let nextLocalItemId = 1;
@@ -12,6 +12,8 @@ function makeBlankItem() {
     quantity: 1,
     amount: '',
     assignedUserIds: [],
+    splitByQty: false,
+    userQuantities: {},
   };
 }
 
@@ -23,6 +25,8 @@ function buildInitialItems(expenseToEdit, initialReceipt) {
       quantity: item.quantity || 1,
       amount: item.amount != null ? String(item.amount) : '',
       assignedUserIds: (item.assignedUsers || []).map((u) => u.id),
+      splitByQty: false,
+      userQuantities: {},
     }));
   }
   if (initialReceipt?.items?.length) {
@@ -32,9 +36,31 @@ function buildInitialItems(expenseToEdit, initialReceipt) {
       quantity: item.quantity || 1,
       amount: item.amount != null ? String(item.amount) : '',
       assignedUserIds: [],
+      splitByQty: false,
+      userQuantities: {},
     }));
   }
   return [makeBlankItem()];
+}
+
+function getAssignedQtySum(userQuantities = {}) {
+  return Object.values(userQuantities).reduce((sum, q) => sum + (Number(q) || 0), 0);
+}
+
+// Allocate amtPaise proportionally across [{ userId, qty }] with exact paise rounding
+function allocatePaiseByQty(amtPaise, entries) {
+  const totalQty = entries.reduce((sum, e) => sum + e.qty, 0);
+  if (totalQty <= 0 || amtPaise <= 0) return [];
+
+  let allocated = 0;
+  return entries.map((entry, idx) => {
+    if (idx === entries.length - 1) {
+      return { ...entry, paise: amtPaise - allocated };
+    }
+    const share = Math.round((amtPaise * entry.qty) / totalQty);
+    allocated += share;
+    return { ...entry, paise: share };
+  });
 }
 
 export default function AddExpenseModal({
@@ -153,6 +179,8 @@ export default function AddExpenseModal({
             quantity: it.quantity || 1,
             amount: it.amount != null ? String(it.amount) : '',
             assignedUserIds: [],
+            splitByQty: false,
+            userQuantities: {},
           }))
         );
         setTaxAmount(uploaded.extractedTax != null ? String(uploaded.extractedTax) : '');
@@ -164,7 +192,9 @@ export default function AddExpenseModal({
           `Detected ${uploaded.items.length} bill item${uploaded.items.length > 1 ? 's' : ''}! Tap member names under each dish to assign who ate what.`
         );
       } else {
-        setOcrHint('Extracted merchant & total. No individual line items detected — you can add items manually or split normally.');
+        setOcrHint(
+          'Extracted merchant & total. No individual line items detected — you can add items manually or split normally.'
+        );
       }
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -177,7 +207,15 @@ export default function AddExpenseModal({
   // Item row helpers
   const updateItemField = (localId, field, value) => {
     setItems((prev) =>
-      prev.map((it) => (it.localId === localId ? { ...it, [field]: value } : it))
+      prev.map((it) => {
+        if (it.localId !== localId) return it;
+        const updated = { ...it, [field]: value };
+        if (field === 'quantity' && (Number(value) || 1) <= 1) {
+          updated.splitByQty = false;
+          updated.userQuantities = {};
+        }
+        return updated;
+      })
     );
   };
 
@@ -207,6 +245,76 @@ export default function AddExpenseModal({
     );
   };
 
+  // Toggle "By Qty" mode (- / + per person) for items with Qty > 1
+  const toggleItemSplitByQty = (localId) => {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.localId !== localId) return it;
+        const nextMode = !it.splitByQty;
+        return {
+          ...it,
+          splitByQty: nextMode,
+          userQuantities: nextMode ? {} : {},
+        };
+      })
+    );
+  };
+
+  // Increment or decrement a member's quantity for an item in "By Qty" mode
+  const adjustUserItemQty = (localId, userId, delta) => {
+    setItems((prev) =>
+      prev.map((it) => {
+        if (it.localId !== localId) return it;
+        const maxQty = Math.max(1, Number(it.quantity) || 1);
+        const currentQty = Number(it.userQuantities?.[userId]) || 0;
+        const currentTotal = getAssignedQtySum(it.userQuantities);
+
+        const nextQty = currentQty + delta;
+        if (nextQty < 0) return it;
+        if (delta > 0 && currentTotal >= maxQty) return it;
+
+        const nextMap = { ...(it.userQuantities || {}) };
+        if (nextQty === 0) {
+          delete nextMap[userId];
+        } else {
+          nextMap[userId] = nextQty;
+        }
+        return { ...it, userQuantities: nextMap };
+      })
+    );
+  };
+
+  // Split a multi-quantity item (e.g. 2 Biryanis ₹560) into separate unit rows (#1 ₹280, #2 ₹280)
+  const splitItemIntoUnits = (localId) => {
+    setItems((prev) => {
+      const index = prev.findIndex((it) => it.localId === localId);
+      if (index === -1) return prev;
+      const target = prev[index];
+      const qty = Math.max(1, Math.min(20, Math.floor(Number(target.quantity) || 1)));
+      if (qty <= 1) return prev;
+
+      const amtPaise = Math.round((Number(target.amount) || 0) * 100);
+      const basePaise = Math.floor(amtPaise / qty);
+      const remPaise = amtPaise - basePaise * qty;
+      const baseName = (target.itemName || 'Item').trim();
+
+      const unitRows = Array.from({ length: qty }, (_, idx) => {
+        const unitPaise = idx < remPaise ? basePaise + 1 : basePaise;
+        return {
+          localId: createLocalId(),
+          itemName: `${baseName} #${idx + 1}`,
+          quantity: 1,
+          amount: amtPaise > 0 ? (unitPaise / 100).toFixed(2) : '',
+          assignedUserIds: [],
+          splitByQty: false,
+          userQuantities: {},
+        };
+      });
+
+      return [...prev.slice(0, index), ...unitRows, ...prev.slice(index + 1)];
+    });
+  };
+
   const removeItemRow = (localId) => {
     setItems((prev) => {
       const next = prev.filter((it) => it.localId !== localId);
@@ -225,21 +333,45 @@ export default function AddExpenseModal({
       if (amtPaise > 0) {
         itemsSubtotalPaise += amtPaise;
       }
-      if (item.assignedUserIds.length === 0) {
-        unassignedCount++;
-        continue;
+
+      if (item.splitByQty) {
+        const itemQty = Math.max(1, Number(item.quantity) || 1);
+        const qtyEntries = Object.entries(item.userQuantities || {})
+          .map(([uid, q]) => ({ userId: Number(uid), qty: Number(q) || 0 }))
+          .filter((e) => e.qty > 0)
+          .sort((a, b) => a.userId - b.userId);
+
+        const assignedQty = qtyEntries.reduce((sum, e) => sum + e.qty, 0);
+        if (assignedQty !== itemQty) {
+          unassignedCount++;
+          continue;
+        }
+        if (amtPaise <= 0) continue;
+
+        const allocations = allocatePaiseByQty(amtPaise, qtyEntries);
+        for (const alloc of allocations) {
+          userSubtotalsPaise.set(
+            alloc.userId,
+            (userSubtotalsPaise.get(alloc.userId) || 0) + alloc.paise
+          );
+        }
+      } else {
+        if (item.assignedUserIds.length === 0) {
+          unassignedCount++;
+          continue;
+        }
+        if (amtPaise <= 0) continue;
+
+        const sortedIds = [...item.assignedUserIds].sort((a, b) => a - b);
+        const count = sortedIds.length;
+        const base = Math.floor(amtPaise / count);
+        const rem = amtPaise - base * count;
+
+        sortedIds.forEach((uid, idx) => {
+          const share = idx < rem ? base + 1 : base;
+          userSubtotalsPaise.set(uid, (userSubtotalsPaise.get(uid) || 0) + share);
+        });
       }
-      if (amtPaise <= 0) continue;
-
-      const sortedIds = [...item.assignedUserIds].sort((a, b) => a - b);
-      const count = sortedIds.length;
-      const base = Math.floor(amtPaise / count);
-      const rem = amtPaise - base * count;
-
-      sortedIds.forEach((uid, idx) => {
-        const share = idx < rem ? base + 1 : base;
-        userSubtotalsPaise.set(uid, (userSubtotalsPaise.get(uid) || 0) + share);
-      });
     }
 
     const taxPaise = Math.max(0, Math.round((Number(taxAmount) || 0) * 100));
@@ -303,31 +435,63 @@ export default function AddExpenseModal({
     let basePayload;
 
     if (splitType === 'ITEMIZED') {
-      const cleanedItems = items.map((it) => ({
-        itemName: it.itemName.trim(),
-        quantity: Math.max(1, Number(it.quantity) || 1),
-        amount: Number(it.amount) || 0,
-        assignedUserIds: it.assignedUserIds,
-      }));
-
-      if (cleanedItems.length === 0) {
+      if (items.length === 0) {
         setError('Add at least one bill item.');
         return;
       }
 
-      for (let i = 0; i < cleanedItems.length; i++) {
-        const it = cleanedItems[i];
-        if (!it.itemName) {
+      const payloadItems = [];
+
+      for (let i = 0; i < items.length; i++) {
+        const raw = items[i];
+        const name = raw.itemName.trim();
+        const qty = Math.max(1, Number(raw.quantity) || 1);
+        const amt = Number(raw.amount) || 0;
+
+        if (!name) {
           setError(`Enter a dish/item name for row #${i + 1}.`);
           return;
         }
-        if (it.amount <= 0) {
-          setError(`Enter a positive price for "${it.itemName}".`);
+        if (amt <= 0) {
+          setError(`Enter a positive price for "${name}".`);
           return;
         }
-        if (it.assignedUserIds.length === 0) {
-          setError(`Select at least one person who ate "${it.itemName}".`);
-          return;
+
+        if (raw.splitByQty) {
+          const qtyEntries = Object.entries(raw.userQuantities || {})
+            .map(([uid, q]) => ({ userId: Number(uid), qty: Number(q) || 0 }))
+            .filter((entry) => entry.qty > 0)
+            .sort((a, b) => a.userId - b.userId);
+
+          const assignedQty = qtyEntries.reduce((sum, entry) => sum + entry.qty, 0);
+          if (assignedQty !== qty) {
+            setError(
+              `Assign all ${qty} units of "${name}" (currently ${assignedQty}/${qty} assigned).`
+            );
+            return;
+          }
+
+          const amtPaise = Math.round(amt * 100);
+          const allocations = allocatePaiseByQty(amtPaise, qtyEntries);
+          for (const alloc of allocations) {
+            payloadItems.push({
+              itemName: name,
+              quantity: alloc.qty,
+              amount: Number((alloc.paise / 100).toFixed(2)),
+              assignedUserIds: [alloc.userId],
+            });
+          }
+        } else {
+          if (raw.assignedUserIds.length === 0) {
+            setError(`Select at least one person who ate "${name}".`);
+            return;
+          }
+          payloadItems.push({
+            itemName: name,
+            quantity: qty,
+            amount: amt,
+            assignedUserIds: raw.assignedUserIds,
+          });
         }
       }
 
@@ -346,7 +510,7 @@ export default function AddExpenseModal({
         receiptId: receiptId || null,
         taxAmount: Number((itemizedPreview.tax || 0).toFixed(2)),
         discountAmount: Number((itemizedPreview.discount || 0).toFixed(2)),
-        items: cleanedItems,
+        items: payloadItems,
       };
     } else {
       if (selectedIds.length === 0) {
@@ -441,7 +605,7 @@ export default function AddExpenseModal({
                 <Upload size={15} /> {scanning ? 'Scanning...' : receiptId ? 'Replace' : 'Scan Receipt'}
                 <input
                   type="file"
-                  accept=".png,.jpg,.jpeg,.bmp,.gif,.txt"
+                  accept="image/*,.txt"
                   onChange={handleReceiptUpload}
                   disabled={scanning}
                   style={{ display: 'none' }}
@@ -558,12 +722,15 @@ export default function AddExpenseModal({
 
               <div className="itemized-list">
                 {items.map((item) => {
+                  const itemQty = Math.max(1, Number(item.quantity) || 1);
                   const allSelected = item.assignedUserIds.length === group.members.length;
                   const amtNum = Number(item.amount) || 0;
                   const perPerson =
-                    item.assignedUserIds.length > 0 && amtNum > 0
+                    !item.splitByQty && item.assignedUserIds.length > 0 && amtNum > 0
                       ? amtNum / item.assignedUserIds.length
                       : null;
+                  const assignedQty = getAssignedQtySum(item.userQuantities);
+                  const unitPrice = itemQty > 0 && amtNum > 0 ? amtNum / itemQty : 0;
 
                   return (
                     <div key={item.localId} className="item-row-card">
@@ -604,36 +771,112 @@ export default function AddExpenseModal({
                         </button>
                       </div>
 
-                      <div className="item-assign-bar">
-                        <span className="muted-sm" style={{ marginRight: 2 }}>
-                          Who ate this?
-                        </span>
-                        <button
-                          type="button"
-                          className={`eater-chip eater-chip-all ${allSelected ? 'selected' : ''}`}
-                          onClick={() => toggleAllMembersForItem(item.localId)}
-                        >
-                          {allSelected ? 'Clear' : 'All'}
-                        </button>
-                        {group.members.map((m) => {
-                          const active = item.assignedUserIds.includes(m.id);
-                          return (
+                      {itemQty > 1 && (
+                        <div className="item-mode-actions">
+                          <button
+                            type="button"
+                            className={`eater-chip ${item.splitByQty ? 'selected' : ''}`}
+                            onClick={() => toggleItemSplitByQty(item.localId)}
+                            title="Assign exact quantity per person (e.g. 2 naans + 4 naans)"
+                          >
+                            {item.splitByQty ? '✓ By Qty' : 'Assign by Qty'}
+                          </button>
+
+                          {!item.splitByQty && itemQty <= 20 && (
                             <button
-                              key={m.id}
                               type="button"
-                              className={`eater-chip ${active ? 'selected' : ''}`}
-                              onClick={() => toggleItemMember(item.localId, m.id)}
+                              className="eater-chip"
+                              onClick={() => splitItemIntoUnits(item.localId)}
+                              title="Split into individual unit rows (e.g. Biryani #1 and Biryani #2)"
+                              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
                             >
-                              {m.name}
+                              <Split size={12} /> Split into {itemQty} units
                             </button>
-                          );
-                        })}
-                        {perPerson != null ? (
-                          <span className="item-share-tag">₹{perPerson.toFixed(2)} ea</span>
-                        ) : (
-                          <span className="item-unassigned-tag">Pick eaters</span>
-                        )}
-                      </div>
+                          )}
+
+                          {unitPrice > 0 && (
+                            <span className="muted-sm" style={{ fontSize: '0.75rem' }}>
+                              (₹{unitPrice.toFixed(2)} / unit)
+                            </span>
+                          )}
+                        </div>
+                      )}
+
+                      {item.splitByQty ? (
+                        <div className="item-assign-bar">
+                          {group.members.map((m) => {
+                            const q = Number(item.userQuantities?.[m.id]) || 0;
+                            return (
+                              <div
+                                key={m.id}
+                                className={`qty-stepper-chip ${q > 0 ? 'active' : ''}`}
+                              >
+                                <span className="qty-stepper-name">{m.name}</span>
+                                <button
+                                  type="button"
+                                  className="qty-stepper-btn"
+                                  onClick={() => adjustUserItemQty(item.localId, m.id, -1)}
+                                  disabled={q <= 0}
+                                  aria-label={`Decrease quantity for ${m.name}`}
+                                >
+                                  <Minus size={11} />
+                                </button>
+                                <span className="qty-stepper-val">{q}</span>
+                                <button
+                                  type="button"
+                                  className="qty-stepper-btn"
+                                  onClick={() => adjustUserItemQty(item.localId, m.id, 1)}
+                                  disabled={assignedQty >= itemQty}
+                                  aria-label={`Increase quantity for ${m.name}`}
+                                >
+                                  <Plus size={11} />
+                                </button>
+                              </div>
+                            );
+                          })}
+
+                          {assignedQty === itemQty ? (
+                            <span className="item-share-tag">
+                              ✓ {assignedQty}/{itemQty} assigned
+                            </span>
+                          ) : (
+                            <span className="item-unassigned-tag">
+                              {assignedQty}/{itemQty} assigned ({itemQty - assignedQty} left)
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="item-assign-bar">
+                          <span className="muted-sm" style={{ marginRight: 2 }}>
+                            Who ate this?
+                          </span>
+                          <button
+                            type="button"
+                            className={`eater-chip eater-chip-all ${allSelected ? 'selected' : ''}`}
+                            onClick={() => toggleAllMembersForItem(item.localId)}
+                          >
+                            {allSelected ? 'Clear' : 'All'}
+                          </button>
+                          {group.members.map((m) => {
+                            const active = item.assignedUserIds.includes(m.id);
+                            return (
+                              <button
+                                key={m.id}
+                                type="button"
+                                className={`eater-chip ${active ? 'selected' : ''}`}
+                                onClick={() => toggleItemMember(item.localId, m.id)}
+                              >
+                                {m.name}
+                              </button>
+                            );
+                          })}
+                          {perPerson != null ? (
+                            <span className="item-share-tag">₹{perPerson.toFixed(2)} ea</span>
+                          ) : (
+                            <span className="item-unassigned-tag">Pick eaters</span>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -680,7 +923,7 @@ export default function AddExpenseModal({
 
                 {itemizedPreview.unassignedCount > 0 ? (
                   <div className="muted-sm" style={{ color: 'var(--warning)', marginTop: 6 }}>
-                    Assign at least one person to {itemizedPreview.unassignedCount} remaining item
+                    Finish assigning {itemizedPreview.unassignedCount} remaining item
                     {itemizedPreview.unassignedCount > 1 ? 's' : ''} to preview exact shares.
                   </div>
                 ) : itemizedPreview.perUserShares.length > 0 ? (
@@ -689,108 +932,4 @@ export default function AddExpenseModal({
                       <div key={s.userId} className="preview-share-pill">
                         <span>{s.name}</span>
                         <strong>₹{s.finalAmount.toFixed(2)}</strong>
-                        {Math.abs(s.adjustment) >= 0.01 && (
-                          <span className="muted-sm" style={{ fontSize: '0.72rem' }}>
-                            (₹{s.foodSubtotal.toFixed(2)}{' '}
-                            {s.adjustment > 0 ? '+' : '-'}₹{Math.abs(s.adjustment).toFixed(2)} tax/disc)
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            </div>
-          ) : (
-            <div className="form-group">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                <label style={{ marginBottom: 0 }}>Split Among Members</label>
-                {splitType === 'EQUAL' && selectedIds.length > 0 && totalNum > 0 && (
-                  <span className="badge badge-green">
-                    ≈ ₹{(totalNum / selectedIds.length).toFixed(2)} / person
-                  </span>
-                )}
-                {splitType === 'EXACT' && (
-                  <span
-                    className={`badge ${
-                      Math.abs(exactSum - totalNum) < 0.01 ? 'badge-green' : 'badge-amber'
-                    }`}
-                  >
-                    Sum: ₹{exactSum.toFixed(2)} / ₹{totalNum.toFixed(2)}
-                  </span>
-                )}
-                {splitType === 'PERCENTAGE' && (
-                  <span
-                    className={`badge ${
-                      Math.abs(percentSum - 100) < 0.01 ? 'badge-green' : 'badge-amber'
-                    }`}
-                  >
-                    Total: {percentSum.toFixed(1)}% / 100%
-                  </span>
-                )}
-              </div>
-
-              <div className="checklist">
-                {group.members.map((member) => {
-                  const checked = selectedIds.includes(member.id);
-                  return (
-                    <div key={member.id} className="split-participant-row">
-                      <label style={{ flex: 1 }}>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() => toggleParticipant(member.id)}
-                        />
-                        <span>{member.name}</span>
-                      </label>
-
-                      {checked && splitType === 'EXACT' && (
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          placeholder="₹ Amount"
-                          value={exactValues[member.id] ?? ''}
-                          onChange={(e) =>
-                            setExactValues((prev) => ({ ...prev, [member.id]: e.target.value }))
-                          }
-                          style={{ width: 120, padding: '6px 8px' }}
-                          required
-                        />
-                      )}
-
-                      {checked && splitType === 'PERCENTAGE' && (
-                        <input
-                          type="number"
-                          step="0.01"
-                          min="0"
-                          max="100"
-                          placeholder="%"
-                          value={percentValues[member.id] ?? ''}
-                          onChange={(e) =>
-                            setPercentValues((prev) => ({ ...prev, [member.id]: e.target.value }))
-                          }
-                          style={{ width: 100, padding: '6px 8px' }}
-                          required
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 18 }}>
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
-              Cancel
-            </button>
-            <button type="submit" className="btn btn-primary" disabled={saving || scanning}>
-              {saving ? 'Saving...' : isEditing ? 'Update Expense' : 'Save Expense'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
-}
+                        {Math.abs(s
